@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<title>Flappy Bird Multiplayer</title>
+<meta name="claude:search" content="Flappy Bird als Mehrspieler-Spiel im klassischen Pixel-Look. Alle, die die Seite offen haben, fliegen gleichzeitig durch dieselben grünen Röhren; der letzte Vogel in der Luft gewinnt die Runde. Tippen, klicken oder Leertaste zum Flattern. Arcade game, party game, multiplayer.">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap">
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#4ec0ca;font:14px/1.5 "Press Start 2P",ui-monospace,monospace;color:#543847}
+body{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#ui{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;pointer-events:none}
+#panel{pointer-events:auto;width:min(360px,100%);max-height:100%;overflow:auto;touch-action:pan-y;background:#ded895;border:4px solid #543847;box-shadow:inset 0 0 0 4px #f5f0c0,0 6px 0 #0003;padding:22px 20px 20px;text-align:center}
+[hidden]{display:none!important}
+h1{font-size:24px;line-height:1.3;margin:0 0 16px;color:#fff;text-shadow:3px 0 #543847,-3px 0 #543847,0 3px #543847,0 -3px #543847,3px 3px #543847,-3px 3px #543847,3px -3px #543847,-3px -3px #543847}
+input{width:100%;height:46px;font:16px "Press Start 2P",ui-monospace,monospace;text-align:center;color:#543847;background:#fff;border:3px solid #543847;border-radius:0;margin-bottom:14px;user-select:text;-webkit-user-select:text}
+button{font:inherit;height:48px;padding:0 16px;color:#fff;background:#e06119;border:3px solid #543847;box-shadow:inset 0 3px #ffffff59,0 4px 0 #543847;cursor:pointer}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 #543847}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#go{width:100%;font-size:18px;background:#5aa02c}
+#inv{width:100%;margin-top:14px}
+ul{list-style:none;margin:0 0 16px;padding:0;text-align:left}
+li{display:flex;align-items:center;gap:10px;padding:6px 0}
+li canvas{position:static;width:34px;height:24px;flex:none;image-rendering:pixelated}
+li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li small{font-size:13px;color:#b0480c}
+p{font-size:13px;line-height:1.7;margin:16px 0 0}
+#snd{position:fixed;right:12px;bottom:12px;font-size:13px;padding:0 12px;height:44px;background:#543847;box-shadow:none}
+</style></head><body>
+<canvas id="cv"></canvas>
+<div id="ui"><div id="panel">
+<h1 id="title">Flappy Bird</h1>
+<input id="name" maxlength="12" aria-label="Dein Name" autocomplete="off" spellcheck="false">
+<ul id="list"></ul>
+<button id="go">Los!</button>
+<button id="inv">Freunde einladen</button>
+<p id="hint"></p>
+</div></div>
+<button id="snd" aria-label="Ton an oder aus">Ton an</button>
+<script src="peerjs.min.js"></script>
+<script src="net.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i), cv=$('cv'), g=cv.getContext('2d');
+const store={get(k){try{return localStorage.getItem('flappy.'+k)}catch{return null}},set(k,v){try{localStorage.setItem('flappy.'+k,v)}catch{}}};
+const num=(v,d=0)=>Number.isFinite(v)?v:d, clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+// ---- Spielregeln (Einheiten: Pixel einer 512 hohen Welt, Sekunden) ----
+const GROUND=400, SPEED=120, GRAV=900, FLAP=-276, GAP=106, PW=52, STEP=160, FIRST=330, STARTY=200;
+const gapY=(q,i)=>{let h=(q^Math.imul(i+1,0x9E3779B1))>>>0;h=Math.imul(h^h>>>15,0x85EBCA6B);h=Math.imul(h^h>>>13,0xC2B2AE35);return 95+((h^h>>>16)>>>0)%211};
+const pipeX=(i,t)=>FIRST+i*STEP-Math.max(0,t)*SPEED;      // linke Kante, relativ zum Vogel
+const passed=t=>Math.max(0,Math.floor((t*SPEED-FIRST-PW/2)/STEP)+1);
+function hits(q,t,y){
+  if(y+10>=GROUND)return true;
+  const i0=Math.max(0,Math.floor((t*SPEED-FIRST-PW-20)/STEP));
+  for(let i=i0;i<i0+3;i++){
+    const x=pipeX(i,t),dx=Math.max(x,-x-PW,0),c=gapY(q,i);
+    for(const dy of [Math.max(0,y-(c-GAP/2)),Math.max(0,c+GAP/2-y)])if(dx*dx+dy*dy<100)return true;
+  }
+  return false;
+}
+
+// ---- Pixelgrafik ----
+const COL=[['#f8c81c','#fbe88a','#e0801c'],['#f0503c','#ffa08c','#b02818'],['#3c9cf0','#a4d8ff','#1c60b8'],['#6cc83c','#c4f090','#3c8820'],['#f088c8','#ffd0ec','#c04c94'],['#a06ce8','#d8bcff','#6838b0'],['#f4f4f0','#ffffff','#b8b8b0'],['#4c4c5c','#8c8ca0','#2c2c38']];
+const BODY=['......KKKKKK.....','....KKLLLKWWK....','...KLLBBKWWWWK...','..KLBBBBKWWWKWK..','.KLBBBBBKWWWKWK..','.KBBBBBBBKWWWWK..','KBBBBBBBBBKKKKKK.','KBBBBBBBBKOOOOOOK','KBBBBBBBKOKKKKKK.','.KDDDDDDDKOOOOOK.','..KKDDDDDDKKKKK..','....KKKKKK.......'];
+const WING=['.KKKKK.','KWWWWWK','KWWWWWK','.KLLLK.','..KKK..'];
+const mk=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'));return c};
+const birds=COL.map(([B,L,D])=>[-2,0,2].map(o=>mk(17,14,x=>{
+  const pal={K:'#543847',W:'#fff',O:'#fa7830',B,L,D};
+  const put=(a,ox,oy)=>a.forEach((r,j)=>[...r].forEach((c,i)=>{if(pal[c]){x.fillStyle=pal[c];x.fillRect(i+ox,j+oy,1,1)}}));
+  put(BODY,0,1);put(WING,0,5+o);
+})));
+const scene=[
+ {sky:'#4ec0ca',cloud:'#e9fcd9',town:'#a5dfc9',win:'#c8ecd0',line:'#7cc4b4',bush:'#82e28c',bushd:'#5cc46c'},
+ {sky:'#00576a',cloud:'#1d7286',town:'#0a4456',win:'#e8d87c',line:'#083a49',bush:'#14794a',bushd:'#0c5c38'}
+].map(s=>({sky:s.sky,bush:s.bushd,tile:mk(288,150,x=>{
+  const blob=(col,base,n,r,seed)=>{x.fillStyle=col;for(let i=0;i<n;i++){const cx=(i+.5)*288/n,rr=r+((i*seed)%7)*2;
+    for(let y=-rr;y<=0;y+=2){const w=Math.sqrt(rr*rr-y*y)|0;for(const o of [-288,0,288])x.fillRect(Math.round((cx-w+o)/2)*2,base+y,w*2,2)}}x.fillRect(0,base,288,150-base)};
+  blob(s.cloud,62,9,18,5);
+  for(let i=0;i<16;i++){const h=34+(i*37%5)*9,X=i*18;x.fillStyle=s.line;x.fillRect(X,128-h,16,h);x.fillStyle=s.town;x.fillRect(X+1,129-h,14,h);x.fillStyle=s.win;for(let a=0;a<h-8;a+=7)for(let b=0;b<3;b++)if((a*3+b*5+i*7)%4)x.fillRect(X+3+b*4,132-h+a,2,3)}
+  blob(s.bushd,124,12,13,3);blob(s.bush,128,12,13,3);
+})}));
+const pipeCol=[['#543847',2],['#9ce659',3],['#e4fd8b',4],['#9ce659',8],['#73bf2e',17],['#5aa02c',10],['#446c1c',6],['#543847',2]];
+const strip=(w,h)=>mk(w,h,x=>{let X=0;for(const [c,n] of pipeCol){x.fillStyle=c;x.fillRect(X,0,Math.ceil(n*w/PW),h);X+=n*w/PW}});
+const shaft=strip(PW,1), lip=mk(PW+4,24,x=>{x.drawImage(strip(PW,24),0,0,PW+4,24);x.fillStyle='#543847';x.fillRect(0,0,PW+4,2);x.fillRect(0,22,PW+4,2);x.fillStyle='#ffffff50';x.fillRect(4,2,PW-4,2)});
+const floor=mk(24,24,x=>{x.fillStyle='#ded895';x.fillRect(0,0,24,24);x.fillStyle='#543847';x.fillRect(0,0,24,2);x.fillStyle='#e4fd8b';x.fillRect(0,2,24,2);
+  for(let j=0;j<10;j++)for(let i=0;i<24;i++){x.fillStyle=(i+j)%24<12?'#9ce659':'#73bf2e';x.fillRect(i,4+j,1,1)}x.fillStyle='#558022';x.fillRect(0,14,24,2);x.fillStyle='#d7a84c';x.fillRect(0,16,24,2)});
+
+// ---- Ton ----
+let ac=null,mute=store.get('mute')==='1';
+const beep=(f1,f2,d,type='square',vol=.06,at=0)=>{if(mute||!ac)return;const o=ac.createOscillator(),a=ac.createGain(),t=ac.currentTime+at;o.type=type;o.frequency.setValueAtTime(f1,t);o.frequency.exponentialRampToValueAtTime(f2,t+d);a.gain.setValueAtTime(vol,t);a.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(a).connect(ac.destination);o.start(t);o.stop(t+d)};
+const wake=()=>{try{ac??=new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume().catch(()=>{})}catch{}};
+const showSnd=()=>$('snd').textContent=mute?'Ton aus':'Ton an';showSnd();
+$('snd').onclick=e=>{mute=!mute;store.set('mute',mute?'1':'0');showSnd();e.currentTarget.blur()};
+
+// ---- Zustand ----
+// a: 0 wartet/schaut zu, 1 fliegt, 2 abgestürzt, 3 letzter in der Luft
+const NAMES=['Spatz','Amsel','Meise','Fink','Eule','Specht','Möwe','Storch','Star','Uhu'];
+const me={n:(store.get('name')||NAMES[Math.random()*NAMES.length|0]).slice(0,12),c:Math.random()*COL.length|0,w:0,a:0,y:STARTY,v:0,d:0,s:0};
+let online=false;
+let best=+store.get('best')||0, room=null, others=[];
+let R={n:0,q:20130,start:0,end:0,sim:0,parts:new Map(),over:true,overAt:-1e9};
+const clock=()=>performance.now(), T=()=>(clock()-R.start)/1000;
+const ghosts=new Map();
+
+let lastSend=0;
+function send(force){
+  const now=clock();if(!room||(!force&&now-lastSend<66))return;lastSend=now;
+  room.presence({n:me.n,c:me.c,w:me.w,r:R.n,q:R.q,a:me.a,t:+T().toFixed(3),d:+me.d.toFixed(3),s:me.s,y:+me.y.toFixed(1),v:Math.round(me.v)}).catch(()=>{});
+}
+function readPeers(){
+  if(!room)return;
+  others=room.peers().filter(p=>!p.sameTab&&p.kind==='viewer'&&typeof p.presence.n==='string').map(p=>{const s=p.presence;return{
+    id:p.peer,n:s.n.slice(0,12)||'Vogel',c:clamp(num(s.c)|0,0,COL.length-1),w:clamp(num(s.w)|0,0,9999),r:num(s.r)|0,q:num(s.q)|0,a:num(s.a)|0,
+    t:num(s.t),d:num(s.d),s:clamp(num(s.s)|0,0,99999),y:clamp(num(s.y,STARTY),-50,GROUND),v:clamp(num(s.v),-600,600),age:Math.max(0,(Date.now()-p.updatedAt)/1000)}});
+  // Farbe doppelt? Wer die höhere Kennung hat, weicht aus.
+  if(R.over){const self=room.peers().find(p=>p.sameTab);
+    if(self&&others.some(o=>o.c===me.c&&o.id<self.peer)){const free=COL.findIndex((_,i)=>!others.some(o=>o.c===i));if(free>=0){me.c=free;send(true)}}}
+  // Neueste Runde übernehmen; bei Gleichstand gewinnt der kleinere Startwert.
+  let b=null;for(const o of others)if((o.r>R.n||(o.r===R.n&&o.q<R.q))&&(!b||o.r>b.r||(o.r===b.r&&o.q<b.q)||(o.r===b.r&&o.q===b.q&&o.a===1&&b.a!==1)))b=o;
+  if(b){const live=b.a===1&&b.age<3,t=b.t+b.age;begin(b.r,b.q,t,live&&t<.8&&!document.hidden,live)}
+}
+function begin(n,q,t,play,live=true){
+  R={n,q,start:clock()-t*1000,end:0,sim:Math.max(0,t),parts:new Map(),over:!live,overAt:-1e9};
+  Object.assign(me,{a:play?1:0,y:STARTY,v:FLAP,d:0,s:0});ghosts.clear();
+  if(play&&document.activeElement)document.activeElement.blur();
+  send(true);ui();
+}
+const canStart=()=>R.over&&clock()-R.overAt>900;
+function start(){if(!canStart())return;wake();begin(R.n+1,Math.random()*0x7fffffff|0,others.length?-3:-1.2,true)}
+function die(){
+  if(me.a!==1)return;me.a=2;me.d=T();me.s=passed(me.d);me.v=Math.min(me.v,0);
+  if(me.s>best){best=me.s;store.set('best',best)}
+  beep(300,60,.18,'sawtooth',.1);beep(700,120,.45,'square',.05,.15);send(true);
+}
+function flap(){wake();if(me.a===1&&T()>=0){me.v=FLAP;beep(420,760,.09);send(true)}}
+
+function step(){
+  readPeers();const t=T();
+  for(const o of others)if(o.r===R.n&&o.q===R.q&&o.a>0)R.parts.set(o.id,o);
+  if(me.a===1){
+    while(R.sim<t&&me.a===1){R.sim+=1/120;me.v=Math.min(me.v+GRAV/120,480);me.y+=me.v/120;if(me.y<10){me.y=10;me.v=Math.max(0,me.v)}
+      if(hits(R.q,R.sim,me.y))die()}
+    const s=passed(t);if(me.a===1&&s>me.s){me.s=s;beep(988,988,.08);beep(1319,1319,.2,'square',.06,.08)}
+  }else if(me.a===2&&me.y<GROUND-9){me.v=Math.min(me.v+GRAV/60,520);me.y=Math.min(GROUND-9,me.y+me.v/60)}
+  if(!R.over){
+    const here=new Set(others.map(o=>o.id));
+    const flying=[...R.parts.values()].filter(o=>o.a===1&&here.has(o.id)&&o.age<3).length;
+    if(me.a===1&&R.parts.size&&!flying&&t>.8){me.a=3;me.d=t;if(me.s>best){best=me.s;store.set('best',best)}[660,880,1320].forEach((f,i)=>beep(f,f,.14,'square',.06,i*.12));send(true)}
+    if(me.a!==1&&!flying){R.over=true;R.end=t;R.overAt=clock();R.scored=false}
+  }
+  if(R.over&&!R.scored&&clock()-R.overAt>700){R.scored=true;
+    const k=ranking();if(k.length>1&&k[0].me){me.w++;}send(true);ui()}
+  if(me.a===1)send();
+}
+const ranking=()=>{const l=[...R.parts.values()].map(p=>({...p,w:others.find(o=>o.id===p.id)?.w??p.w}));if(me.a)l.push({...me,me:true});return l.sort((a,b)=>(b.a===3)-(a.a===3)||b.d-a.d)};
+
+// ---- Bedienfeld ----
+let sig='';
+function ui(){
+  const show=R.over&&(R.n===0||R.scored!==false);$('ui').hidden=!show;if(!show){sig='';return}
+  const res=me.a||R.parts.size?ranking():[], had=new Set(res.map(r=>r.id));
+  const rows=[...res,...others.filter(o=>!had.has(o.id)).map(o=>({...o,wait:true}))];if(!me.a)rows.unshift({...me,me:true,wait:true});
+  const nx=JSON.stringify([R.n,best,online,rows.map(r=>[r.id,r.n,r.c,r.s,r.w,r.wait])]);if(nx===sig)return;sig=nx;
+  const multi=res.length>1;
+  $('title').textContent=!res.length?'Flappy Bird':multi?(res[0].me?'Gewonnen!':res[0].n+' gewinnt!'):'Game Over';
+  $('go').textContent=res.length?'Nochmal':'Los!';
+  $('list').replaceChildren(...rows.map(r=>{const li=document.createElement('li'),c=mk(17,12,x=>x.drawImage(birds[r.c][1],0,-1)),s=document.createElement('span'),m=document.createElement('small'),b=document.createElement('b');
+    s.textContent=r.n+(r.me?' (du)':'');m.textContent=r.w?r.w+(r.w>1?' Siege':' Sieg'):'';b.textContent=r.wait?'':r.s;li.append(c,s,m,b);return li}));
+  $('hint').textContent=others.length?'Der letzte Vogel in der Luft gewinnt.':(best?'Rekord: '+best+'. ':'')+'Tippen oder Leertaste zum Flattern. '+(online?'Mitspieler über den Link einladen.':'Verbinde …');
+}
+
+// ---- Zeichnen ----
+let k=1,W=288,oy=0,VH=512;
+function size(){const d=Math.min(devicePixelRatio||1,3);cv.width=innerWidth*d;cv.height=innerHeight*d;k=Math.min(cv.height/512,cv.width/288);W=cv.width/k;VH=cv.height/k;oy=(VH-512)*.6}
+addEventListener('resize',size);size();
+const text=(s,x,y,px,col='#fff')=>{g.font=px+'px "Press Start 2P",monospace';g.textAlign='center';g.lineJoin='round';g.lineWidth=px/3.2;g.strokeStyle='#543847';g.strokeText(s,x,y);g.fillStyle=col;g.fillText(s,x,y)};
+function bird(c,x,y,ang,frame,alpha){g.save();g.globalAlpha=alpha;g.translate(x,y);g.rotate(ang);g.drawImage(birds[c][frame],-17,-14,34,28);g.restore()}
+const tilt=v=>v<120?-.35:clamp(-.35+(v-120)/200,-.35,1.45);
+function draw(){
+  const real=T(),t=R.n===0?0:R.over?R.end:real,ms=clock(),bx=clamp(W*.3,76,300),s=scene[R.q&1];
+  const roll=R.n===0||(!R.over&&real<0)?ms/1000*SPEED:Math.max(0,t)*SPEED;
+  g.setTransform(k,0,0,k,0,0);g.imageSmoothingEnabled=false;g.fillStyle=s.sky;g.fillRect(0,0,W,VH);g.translate(0,oy);
+  for(let x=-(roll*.12%288);x<W;x+=288)g.drawImage(s.tile,Math.floor(x),GROUND-150,288.5,150);
+  if(R.n)for(let i=Math.max(0,passed(t)-6);;i++){const x=pipeX(i,t)+bx;if(x>W+4)break;if(x<-PW-4)continue;const c=gapY(R.q,i),a=c-GAP/2,b=c+GAP/2;
+    g.drawImage(shaft,x,-oy,PW,a+oy);g.drawImage(lip,x-2,a-24);g.drawImage(shaft,x,b,PW,GROUND-b);g.drawImage(lip,x-2,b)}
+  // Mitspieler
+  const bob=Math.sin(ms/160)*5, wing=[0,1,2,1][(ms/80|0)%4];
+  for(const o of R.n?R.parts.values():[]){
+    let G=ghosts.get(o.id);if(!G)ghosts.set(o.id,G={y:o.y,v:0});
+    if(o.a===1){const e=Math.min(o.age,.3),goal=real<0?STARTY+bob:clamp(o.y+o.v*e+GRAV*e*e/2,10,GROUND-9);G.y+=(goal-G.y)*.35;G.v=o.v+GRAV*e}
+    else if(o.a===2){G.v=Math.min(G.v+GRAV/60,520);G.y=Math.min(GROUND-9,G.y+G.v/60)}else G.v=0;
+    const x=bx-(o.a===2?Math.max(0,t-o.d)*SPEED:0);if(x<-40)continue;
+    bird(o.c,x,G.y+(o.a===3?bob:0),real<0?0:tilt(G.v),o.a===2?1:wing,o.a===2?.5:.75);
+    if(o.a!==2)text(o.n,x,G.y-20,7);
+  }
+  if(R.n===0||me.a){const x=bx-(me.a===2?Math.max(0,t-me.d)*SPEED:0),hover=R.n===0||real<0||me.a===3;
+    if(x>-40)bird(me.c,x,me.y+(hover?bob:0),hover?0:tilt(me.v),me.a===2?1:wing,1)}
+  // Boden
+  g.fillStyle='#ded895';g.fillRect(0,GROUND,W,VH);for(let x=-(roll%24);x<W;x+=24)g.drawImage(floor,x,GROUND,24.5,24);
+  if(me.a===2&&!R.over&&real-me.d<.12){g.fillStyle='#fffc';g.fillRect(0,-oy,W,VH)}
+  if(R.n&&!R.over){
+    if(real<0)text(Math.ceil(-real),W/2,120,44);
+    else{text(me.a?me.s:passed(real),W/2,80,32);
+      if(real<.6&&me.a===1)text('Los!',W/2,140,22);
+      if(me.a!==1)text(me.a?'Du schaust zu':'Gleich bist du dabei',W/2,112,W<340?9:11)}
+  }
+}
+function frame(){step();if(R.over)ui();draw();requestAnimationFrame(frame)}
+
+// ---- Eingabe ----
+$('name').value=me.n;
+$('name').oninput=()=>{me.n=$('name').value.trim().slice(0,12)||'Vogel';store.set('name',me.n);send(true)};
+$('go').onclick=start;
+addEventListener('pointerdown',e=>{if(!e.target.closest('#panel,#snd')){e.preventDefault();flap()}});
+addEventListener('keydown',e=>{
+  const typing=e.target===$('name');if(e.repeat){if(!typing&&e.code==='Space')e.preventDefault();return}
+  if(typing){if(e.key==='Enter')start();return}
+  if(['Space','ArrowUp','KeyW','Enter'].includes(e.code)){if(e.target.closest?.('button')&&e.target.id!=='go')return;e.preventDefault();if(R.over)start();else flap()}
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)die()});
+requestAnimationFrame(frame);
+
+// ---- Verbindung: alle, die die Seite offen haben ----
+room=flappyNet.room;room.onConnection(c=>{online=c;if(c)send(true)});send(true);
+let invT=0;
+$('inv').onclick=async()=>{
+  const url=location.href,say=x=>{$('inv').textContent=x;clearTimeout(invT);invT=setTimeout(()=>$('inv').textContent='Freunde einladen',2500)};
+  if(navigator.share&&matchMedia('(pointer:coarse)').matches){try{await navigator.share({title:'Flappy Bird',text:'Flieg mit!',url})}catch{}return}
+  try{await navigator.clipboard.writeText(url);say('Link kopiert')}catch{say('Link: Adresszeile')}
+};
+}
+</script></body></html>
