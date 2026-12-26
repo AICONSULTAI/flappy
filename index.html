@@ -178,11 +178,27 @@ addEventListener('resize',size);size();
 const text=(s,x,y,px,col='#fff')=>{g.font=px+'px "Press Start 2P",monospace';g.textAlign='center';g.lineJoin='round';g.lineWidth=px/3.2;g.strokeStyle='#543847';g.strokeText(s,x,y);g.fillStyle=col;g.fillText(s,x,y)};
 function bird(c,x,y,ang,frame,alpha){g.save();g.globalAlpha=alpha;g.translate(x,y);g.rotate(ang);g.drawImage(birds[c][frame],-17,-14,34,28);g.restore()}
 const tilt=v=>v<120?-.35:clamp(-.35+(v-120)/200,-.35,1.45);
+// Easter Egg: Propellerflugzeug mit Banner, dreht am Anfang seine Runden
+const plane=mk(30,15,x=>{const f=(c,...a)=>{x.fillStyle=c;x.fillRect(...a)};
+  f('#543847',2,4,25,8);f('#543847',0,0,6,8);f('#f0503c',3,5,23,6);f('#f0503c',1,1,4,6);f('#ffa08c',6,5,19,2);
+  f('#543847',14,1,7,5);f('#a4d8ff',15,2,5,3);f('#543847',9,8,12,4);f('#fbe88a',10,9,10,2);f('#543847',18,12,3,3)});
+let flight=performance.now();
+function banner(ms){
+  const px=10,w=118,len=w+60,time=(W+len)/62*1000;
+  if(ms-flight>time){if(R.n)return;flight=ms}
+  const x=Math.round((ms-flight)/1000*62-60),y=Math.round(-oy+34+Math.sin(ms/500)*3);
+  g.fillStyle='#543847';g.fillRect(x-14,y+7,16,1);
+  for(let i=0;i<w;i+=2){const o=Math.round(Math.sin(ms/140+i/14)*2);g.fillStyle='#543847';g.fillRect(x-14-w+i,y-2+o,2,20);g.fillStyle='#fff';g.fillRect(x-14-w+i,y+o,2,16)}
+  g.font=px+'px "Press Start 2P",monospace';g.textAlign='center';g.fillStyle='#e06119';
+  [...'AI CONSULT'].forEach((c,i)=>{const a=9+i*11;g.fillText(c,x-14-w+a,y+13+Math.round(Math.sin(ms/140+a/14)*2))});
+  g.drawImage(plane,x,y,30,15);g.fillStyle='#543847';const h=(ms/40|0)%2?11:5;g.fillRect(x+28,y+8-h/2,2,h);
+}
 function draw(){
   const real=T(),t=R.n===0?0:R.over?R.end:real,ms=clock(),bx=clamp(W*.3,76,300),s=scene[R.q&1];
   const roll=R.n===0||(!R.over&&real<0)?ms/1000*SPEED:Math.max(0,t)*SPEED;
   g.setTransform(k,0,0,k,0,0);g.imageSmoothingEnabled=false;g.fillStyle=s.sky;g.fillRect(0,0,W,VH);g.translate(0,oy);
   for(let x=-(roll*.12%288);x<W;x+=288)g.drawImage(s.tile,Math.floor(x),GROUND-150,288.5,150);
+  banner(ms);
   if(R.n)for(let i=Math.max(0,passed(t)-6);;i++){const x=pipeX(i,t)+bx;if(x>W+4)break;if(x<-PW-4)continue;const c=gapY(R.q,i),a=c-GAP/2,b=c+GAP/2;
     g.drawImage(shaft,x,-oy,PW,a+oy);g.drawImage(lip,x-2,a-24);g.drawImage(shaft,x,b,PW,GROUND-b);g.drawImage(lip,x-2,b)}
   // Mitspieler
